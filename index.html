@@ -705,28 +705,52 @@
     display: block;
   }
 
-  /* Cellulare: nella scheda la foto ha un'altezza fissa (ritagliata come nel catalogo),
-     così titolo, prezzo e pulsante restano nella stessa schermata e si può scorrere subito al successivo */
+  /* Cellulare: nella scheda la foto si vede INTERA (senza tagli) con un'altezza massima, così
+     titolo, prezzo e pulsanti restano nella stessa schermata e si cambia articolo senza scorrere */
+  .detail-more-btn, .photo-badge { display: none; }
+  .detail-modal .meta { display: block !important; }
+  .detail-modal .avail { display: inline-block !important; }
   @media (max-width: 580px) {
     .detail-modal { padding: 12px; max-height: 94vh; max-height: 94dvh; }
-    .detail-hint { margin-top: 8px; }
-    .detail-grid { gap: 12px; margin-top: 8px; }
+    .detail-hint { margin-top: 6px; }
+    .detail-grid { gap: 8px; margin-top: 6px; }
     .detail-imgbox,
     .detail-imgbox.ratio-vertical,
     .detail-imgbox.ratio-vertical-tall,
     .detail-imgbox.ratio-square,
-    .detail-imgbox.ratio-horizontal { aspect-ratio: auto; height: 58vh; height: 58dvh; min-height: 220px; }
-    /* foto orizzontali e quadrate: stessa forma che hanno nel catalogo */
-    .detail-imgbox.ratio-horizontal { height: auto; aspect-ratio: 4/3; min-height: 0; }
-    .detail-imgbox.ratio-square { height: auto; aspect-ratio: 1/1; min-height: 0; }
-    .detail-imgbox img {
-      width: 100%;
-      height: 100%;
-      max-height: none;
-      object-fit: cover;
+    .detail-imgbox.ratio-horizontal {
+      aspect-ratio: auto;
+      height: calc(94vh - 300px); height: calc(94dvh - 300px);
+      min-height: 190px; max-height: 62vh; max-height: 62dvh;
+      background: transparent; border: none; border-radius: 6px;
     }
+    .detail-imgbox img { width: 100%; height: 100%; max-height: none; object-fit: contain; border-radius: 6px; }
+    /* badge sopra la foto invece che sotto */
+    .badge-row { display: none; }
+    .photo-badge { display: inline-block; position: absolute; top: 6px; left: 6px; z-index: 3; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
+    /* titolo e prezzo sulla stessa riga */
+    .dt-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+    .dt-head h2 { margin: 0 !important; font-size: 19px !important; }
+    .dt-head .dt-price { margin: 0 !important; font-size: 17px !important; white-space: nowrap; }
+    /* informazioni nascoste dietro un pulsante */
+    .detail-more-btn {
+      display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%;
+      margin-top: 8px; padding: 9px 12px;
+      background: none; border: 1px solid var(--line); border-radius: 6px;
+      font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: var(--ink); cursor: pointer;
+    }
+    .detail-more { display: none; margin-top: 8px; }
+    .detail-more.open { display: block; }
+    .contact-btn-wa { margin-top: 8px; padding: 12px; }
   }
-  
+  /* telefoni e tablet: niente selezione azzurra né evidenziazione quando si tocca o si scorre */
+  * { -webkit-tap-highlight-color: transparent; }
+  @media (hover: none) {
+    .detail-modal { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+    .detail-modal .detail-more { -webkit-user-select: text; user-select: text; }
+    .detail-imgbox img { -webkit-user-drag: none; pointer-events: none; }
+  }
+
   .contact-btn-wa {
     display: flex;
     align-items: center;
@@ -1176,10 +1200,7 @@
     <div class="loading">Sincronizzazione catalogo in corso…</div>
   </div>
 
-  <div class="load-more-wrap" id="loadMoreWrap" style="display:none;">
-    <button class="load-more-btn" id="loadMoreBtn">Mostra altri prodotti (+24)</button>
-    <span class="load-more-info" id="loadMoreInfo">Visualizzati 24 di 100 prodotti</span>
-  </div>
+  <div id="loadMoreWrap" style="display:none; height:1px;"></div>
 
   <footer class="contact-footer">
     <h3>Contatti</h3>
@@ -1199,7 +1220,7 @@
         </div>
         <div class="contact-item">
           <span class="c-label">TIKTOK</span>
-          <a href="https://tiktok.com/@amigurimiidreams" target="_blank" class="c-val">@amigurimiidreams</a>
+          <a href="https://www.tiktok.com/@amigurumiidreams" target="_blank" rel="noopener" class="c-val">@amigurumiidreams</a>
         </div>
       </div>
       
@@ -1230,6 +1251,7 @@ let galleryIndex = {};
 let isFormDirty = false;
 
 let visibleCount = 24;
+let loadMoreObserver = null;
 let lastRenderedList = [];
 const BATCH_SIZE = 24;
 
@@ -1937,16 +1959,16 @@ function render(){
   content.innerHTML = `<div class="grid">${currentlyDisplayed.map(cardHtml).join('')}</div>`;
 
   const loadMoreWrap = document.getElementById('loadMoreWrap');
-  const loadMoreInfo = document.getElementById('loadMoreInfo');
-  
-  if (list.length > visibleCount) {
-    loadMoreWrap.style.display = 'flex';
-    loadMoreInfo.textContent = `Visualizzati ${currentlyDisplayed.length} di ${list.length} prodotti`;
-  } else {
-    loadMoreWrap.style.display = 'none';
-  }
+  loadMoreWrap.style.display = list.length > visibleCount ? 'block' : 'none';
+  // riavvia l'osservatore: se il fondo è già in vista carica subito altri prodotti
+  if (loadMoreObserver) { loadMoreObserver.unobserve(loadMoreWrap); loadMoreObserver.observe(loadMoreWrap); }
 
-  currentlyDisplayed.forEach(p=>{
+  wireCards(currentlyDisplayed);
+}
+
+// collega i pulsanti e i click delle card indicate
+function wireCards(items){
+  items.forEach(p=>{
     const cardEl = document.getElementById('card-' + p.id);
     if(cardEl){
       cardEl.addEventListener('click', (e) => {
@@ -1954,6 +1976,20 @@ function render(){
         openDetailModal(p.id);
       });
       wireDrag(cardEl, p.id);
+      cardEl.querySelectorAll('.cat-pill').forEach(pill => {
+        pill.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const tag = pill.dataset.hashtag;
+          if (tag) {
+            activeCategory = tag;
+            visibleCount = BATCH_SIZE;
+            render();
+          }
+        });
+      });
+      cardEl.querySelectorAll('.img-nav').forEach(btn=>{
+        btn.addEventListener('click', ()=> shiftImage(btn.dataset.id, parseInt(btn.dataset.dir,10), btn.dataset.target || 'card'));
+      });
     }
 
     const editBtn = document.getElementById('edit-'+p.id);
@@ -1964,23 +2000,27 @@ function render(){
     if(dupBtn) dupBtn.addEventListener('click', ()=>requireUnlock(()=>duplicateProduct(p.id)));
     if(delBtn) delBtn.addEventListener('click', ()=>requireUnlock(()=>deleteProduct(p.id)));
   });
-
-  document.querySelectorAll('.cat-pill').forEach(pill => {
-    pill.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const tag = pill.dataset.hashtag;
-      if (tag) {
-        activeCategory = tag;
-        visibleCount = BATCH_SIZE;
-        render();
-      }
-    });
-  });
-
-  document.querySelectorAll('.img-nav').forEach(btn=>{
-    btn.addEventListener('click', ()=> shiftImage(btn.dataset.id, parseInt(btn.dataset.dir,10), btn.dataset.target || 'card'));
-  });
 }
+
+// scorrimento continuo: quando ci si avvicina al fondo, aggiunge da solo i prodotti successivi
+function loadMoreCards(){
+  const wrap = document.getElementById('loadMoreWrap');
+  const list = lastRenderedList;
+  if (!list || visibleCount >= list.length) { wrap.style.display = 'none'; return; }
+  const grid = document.querySelector('#content .grid');
+  if (!grid) return;
+  const from = visibleCount;
+  visibleCount = Math.min(list.length, visibleCount + BATCH_SIZE);
+  const items = list.slice(from, visibleCount);
+  grid.insertAdjacentHTML('beforeend', items.map(cardHtml).join(''));
+  wireCards(items);
+  if (visibleCount >= list.length) wrap.style.display = 'none';
+  else if (loadMoreObserver) { loadMoreObserver.unobserve(wrap); loadMoreObserver.observe(wrap); }
+}
+loadMoreObserver = new IntersectionObserver((entries) => {
+  if (entries.some(e => e.isIntersecting)) loadMoreCards();
+}, { rootMargin: '1500px 0px' });
+loadMoreObserver.observe(document.getElementById('loadMoreWrap'));
 
 function cardHtml(p){
   const images = getImages(p);
@@ -2133,6 +2173,14 @@ function openDetailModal(productId, slideDir) {
   const badgeHtml = p.badge && BADGE_LABELS[p.badge] ? `<span class="badge-tag ${p.badge}">${BADGE_LABELS[p.badge]}</span>` : '';
   const waMessage = encodeURIComponent(`Ciao! Vorrei informazioni su: "${p.name}" (${formatPrice(p.price)}).`);
 
+  const moreInfoHtml = [
+    p.availability ? `<div style="margin-bottom:12px;"><span class="avail ${p.availability}">${AVAIL_LABELS[p.availability]||p.availability}</span></div>` : '',
+    p.dimensions ? `<p class="meta"><b>Misure:</b> ${escapeHtml(p.dimensions)}</p>` : '',
+    p.materials ? `<p class="meta"><b>Materiale:</b> ${escapeHtml(p.materials)}</p>` : '',
+    p.colors ? `<p class="meta"><b>Colori:</b> ${escapeHtml(p.colors)}</p>` : '',
+    p.notes ? `<p style="font-size:13px; color:var(--ink); line-height:1.4; margin-top:10px;">${escapeHtml(p.notes)}</p>` : ''
+  ].join('');
+
   const navList = (lastRenderedList && lastRenderedList.length) ? lastRenderedList : products;
   const navIdx = navList.findIndex(x => x.id === p.id);
   const navHtml = (navIdx >= 0 && navList.length > 1) ? `
@@ -2152,18 +2200,18 @@ function openDetailModal(productId, slideDir) {
       <div class="detail-grid">
         <div class="detail-imgbox ${ratioClass}" id="detail-box-${p.id}">
           ${img}
+          ${badgeHtml ? badgeHtml.replace('class="badge-tag', 'class="photo-badge badge-tag') : ''}
           ${carouselControls}
         </div>
         <div>
           <div class="cat-row">${renderHashtagPills(p)}</div>
-          <div>${badgeHtml}</div>
-          <h2 style="font-family:'Fraunces',serif; font-size:22px; margin:4px 0 8px;">${escapeHtml(p.name)}</h2>
-          <div style="font-family:'IBM Plex Mono',monospace; font-size:18px; font-weight:600; color:var(--rust); margin-bottom:12px;">${formatPrice(p.price)}</div>
-          ${p.availability ? `<div style="margin-bottom:12px;"><span class="avail ${p.availability}">${AVAIL_LABELS[p.availability]||p.availability}</span></div>` : ''}
-          ${p.dimensions ? `<p class="meta"><b>Misure:</b> ${escapeHtml(p.dimensions)}</p>` : ''}
-          ${p.materials ? `<p class="meta"><b>Materiale:</b> ${escapeHtml(p.materials)}</p>` : ''}
-          ${p.colors ? `<p class="meta"><b>Colori:</b> ${escapeHtml(p.colors)}</p>` : ''}
-          ${p.notes ? `<p style="font-size:13px; color:var(--ink); line-height:1.4; margin-top:10px;">${escapeHtml(p.notes)}</p>` : ''}
+          <div class="badge-row">${badgeHtml}</div>
+          <div class="dt-head">
+            <h2 style="font-family:'Fraunces',serif; font-size:22px; margin:4px 0 8px;">${escapeHtml(p.name)}</h2>
+            <div class="dt-price" style="font-family:'IBM Plex Mono',monospace; font-size:18px; font-weight:600; color:var(--rust); margin-bottom:12px;">${formatPrice(p.price)}</div>
+          </div>
+          ${moreInfoHtml ? `<button type="button" class="detail-more-btn" id="detailMoreBtn" aria-expanded="false">Più informazioni ▾</button>
+          <div class="detail-more" id="detailMore">${moreInfoHtml}</div>` : ''}
           <a href="https://wa.me/393473025103?text=${waMessage}" target="_blank" class="contact-btn-wa">
             💬 Chiedi informazioni su WhatsApp
           </a>
@@ -2184,6 +2232,16 @@ function openDetailModal(productId, slideDir) {
   overlay.querySelectorAll('.img-nav').forEach(btn => {
     btn.addEventListener('click', () => shiftImage(btn.dataset.id, parseInt(btn.dataset.dir, 10), 'detail'));
   });
+
+  const moreBtn = document.getElementById('detailMoreBtn');
+  const morePanel = document.getElementById('detailMore');
+  if (moreBtn && morePanel) {
+    moreBtn.addEventListener('click', () => {
+      const open = morePanel.classList.toggle('open');
+      moreBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      moreBtn.textContent = open ? 'Meno informazioni ▴' : 'Più informazioni ▾';
+    });
+  }
 
   // passa al prodotto precedente / successivo
   const goDetail = (dir) => {
@@ -2735,11 +2793,6 @@ document.getElementById('sortSelect').addEventListener('change', (e) => {
 });
 
 document.getElementById('openAdd').addEventListener('click', () => requireUnlock(() => openModal()));
-
-document.getElementById('loadMoreBtn').addEventListener('click', () => {
-  visibleCount += BATCH_SIZE;
-  render();
-});
 
 const backToTopBtn = document.getElementById('backToTopBtn');
 window.addEventListener('scroll', () => {
