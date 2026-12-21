@@ -720,11 +720,11 @@
     .detail-imgbox.ratio-square,
     .detail-imgbox.ratio-horizontal {
       aspect-ratio: auto;
-      height: calc(94vh - 300px); height: calc(94dvh - 300px);
+      height: calc(94vh - 262px); height: calc(94dvh - 262px);
       min-height: 190px; max-height: 62vh; max-height: 62dvh;
       background: transparent; border: none; border-radius: 6px;
     }
-    .detail-imgbox img { width: 100%; height: 100%; max-height: none; object-fit: contain; border-radius: 6px; }
+    .detail-imgbox img { width: 100%; height: 100%; max-height: none; object-fit: contain; object-position: 50% 50% !important; border-radius: 6px; }
     /* badge sopra la foto invece che sotto */
     .badge-row { display: none; }
     .photo-badge { display: inline-block; position: absolute; top: 6px; left: 6px; z-index: 3; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
@@ -742,6 +742,44 @@
     .detail-more { display: none; margin-top: 8px; }
     .detail-more.open { display: block; }
     .contact-btn-wa { margin-top: 8px; padding: 12px; }
+  }
+
+  /* foto ingrandibile a schermo intero */
+  .detail-imgbox { cursor: zoom-in; }
+  .zoom-chip {
+    position: absolute; left: 8px; bottom: 8px; z-index: 3; pointer-events: none;
+    background: rgba(0,0,0,.55); color: #fff; font-family: 'IBM Plex Mono', monospace;
+    font-size: 11px; padding: 4px 8px; border-radius: 12px;
+  }
+  .lightbox {
+    position: fixed; inset: 0; z-index: 10000; background: rgba(0,0,0,.95);
+    touch-action: none; overflow: hidden; -webkit-user-select: none; user-select: none;
+  }
+  .lb-stage { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+  .lb-img {
+    width: 100%; height: 100%; object-fit: contain; display: block;
+    transform-origin: center center; will-change: transform; pointer-events: none;
+    -webkit-user-drag: none;
+  }
+  .lb-close, .lb-nav {
+    position: absolute; z-index: 2; width: 44px; height: 44px; border-radius: 50%;
+    border: 1px solid rgba(255,255,255,.35); background: rgba(0,0,0,.55); color: #fff;
+    font-size: 20px; display: flex; align-items: center; justify-content: center; cursor: pointer;
+  }
+  .lb-close { top: 14px; right: 14px; }
+  .lb-nav { top: 50%; margin-top: -22px; }
+  .lb-prev { left: 10px; }
+  .lb-next { right: 10px; }
+  .lb-count {
+    position: absolute; z-index: 2; top: 24px; left: 50%; transform: translateX(-50%);
+    color: #fff; font-family: 'IBM Plex Mono', monospace; font-size: 12px;
+    background: rgba(0,0,0,.55); padding: 4px 10px; border-radius: 12px;
+  }
+  .lb-hint {
+    position: absolute; z-index: 2; bottom: 24px; left: 50%; transform: translateX(-50%);
+    color: #fff; font-family: 'IBM Plex Mono', monospace; font-size: 12px; white-space: nowrap;
+    background: rgba(0,0,0,.6); padding: 6px 12px; border-radius: 14px; transition: opacity .6s;
+    pointer-events: none;
   }
   /* telefoni e tablet: niente selezione azzurra né evidenziazione quando si tocca o si scorre */
   * { -webkit-tap-highlight-color: transparent; }
@@ -2201,6 +2239,7 @@ function openDetailModal(productId, slideDir) {
         <div class="detail-imgbox ${ratioClass}" id="detail-box-${p.id}">
           ${img}
           ${badgeHtml ? badgeHtml.replace('class="badge-tag', 'class="photo-badge badge-tag') : ''}
+          ${currentImg ? '<span class="zoom-chip">🔍 Tocca per ingrandire</span>' : ''}
           ${carouselControls}
         </div>
         <div>
@@ -2232,6 +2271,14 @@ function openDetailModal(productId, slideDir) {
   overlay.querySelectorAll('.img-nav').forEach(btn => {
     btn.addEventListener('click', () => shiftImage(btn.dataset.id, parseInt(btn.dataset.dir, 10), 'detail'));
   });
+
+  const photoBox = overlay.querySelector('.detail-imgbox');
+  if (photoBox && currentImg) {
+    photoBox.addEventListener('click', (e) => {
+      if (e.target.closest('.img-nav')) return;
+      openLightbox(p.id);
+    });
+  }
 
   const moreBtn = document.getElementById('detailMoreBtn');
   const morePanel = document.getElementById('detailMore');
@@ -2288,6 +2335,142 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowRight' && ov._goDetail) ov._goDetail(1);
   else if (e.key === 'ArrowLeft' && ov._goDetail) ov._goDetail(-1);
 });
+
+
+// Foto a schermo intero: pizzica per ingrandire, trascina per spostare, doppio tocco per zoom
+function openLightbox(productId){
+  const p = products.find(x => x.id === productId);
+  if (!p) return;
+  const imgs = getImages(p);
+  if (!imgs.length) return;
+  const startIdx = galleryIndex[p.id] || 0;
+  let idx = startIdx, s = 1, tx = 0, ty = 0;
+
+  const lb = document.createElement('div');
+  lb.className = 'lightbox';
+  lb.innerHTML = `
+    <div class="lb-stage"><img class="lb-img" alt=""></div>
+    <button type="button" class="lb-close" aria-label="Chiudi">✕</button>
+    ${imgs.length > 1 ? '<button type="button" class="lb-nav lb-prev" aria-label="Precedente">‹</button><button type="button" class="lb-nav lb-next" aria-label="Successiva">›</button><span class="lb-count"></span>' : ''}
+    <div class="lb-hint">Pizzica o tocca due volte per ingrandire</div>`;
+  document.body.appendChild(lb);
+  const stage = lb.querySelector('.lb-stage');
+  const im = lb.querySelector('.lb-img');
+  const countEl = lb.querySelector('.lb-count');
+  const hint = lb.querySelector('.lb-hint');
+  setTimeout(() => { hint.style.opacity = '0'; }, 2500);
+
+  function show(i){
+    idx = (i + imgs.length) % imgs.length;
+    im.src = imgs[idx].url;
+    s = 1; tx = 0; ty = 0; apply();
+    if (countEl) countEl.textContent = `${idx + 1} / ${imgs.length}`;
+  }
+  function dispSize(){
+    const r = stage.getBoundingClientRect();
+    const ratio = (im.naturalWidth || 1) / (im.naturalHeight || 1);
+    const w = ratio > r.width / r.height ? r.width : r.height * ratio;
+    return { w, h: w / ratio, r };
+  }
+  function clamp(){
+    if (s <= 1) { s = 1; tx = 0; ty = 0; return; }
+    const d = dispSize();
+    const mx = Math.max(0, (d.w * s - d.r.width) / 2);
+    const my = Math.max(0, (d.h * s - d.r.height) / 2);
+    tx = Math.min(mx, Math.max(-mx, tx));
+    ty = Math.min(my, Math.max(-my, ty));
+  }
+  function apply(){
+    clamp();
+    im.style.transform = `translate(${tx}px, ${ty}px) scale(${s})`;
+  }
+  function center(){ const r = stage.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }
+  function zoomAt(cx, cy, ns){
+    const c = center();
+    const px = cx - c.x, py = cy - c.y;
+    ns = Math.min(6, Math.max(1, ns));
+    tx = px - (px - tx) * (ns / s);
+    ty = py - (py - ty) * (ns / s);
+    s = ns; apply();
+  }
+
+  const ptrs = new Map();
+  let pinch = null, pan = null, moved = 0, downT = 0, lastTap = { t: 0, x: 0, y: 0 };
+  stage.addEventListener('pointerdown', (e) => {
+    try { stage.setPointerCapture(e.pointerId); } catch(err) {}
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (ptrs.size === 1) { moved = 0; downT = Date.now(); pan = { x: e.clientX, y: e.clientY, tx, ty }; pinch = null; }
+    if (ptrs.size === 2) {
+      const [a, b] = [...ptrs.values()];
+      const c = center();
+      pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, s, tx, ty, mx: (a.x + b.x) / 2 - c.x, my: (a.y + b.y) / 2 - c.y };
+      pan = null;
+    }
+  });
+  stage.addEventListener('pointermove', (e) => {
+    if (!ptrs.has(e.pointerId)) return;
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch && ptrs.size >= 2) {
+      const [a, b] = [...ptrs.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+      const ns = Math.min(6, Math.max(1, pinch.s * d / pinch.d));
+      const c = center();
+      const mx = (a.x + b.x) / 2 - c.x, my = (a.y + b.y) / 2 - c.y;
+      tx = mx - (pinch.mx - pinch.tx) * (ns / pinch.s);
+      ty = my - (pinch.my - pinch.ty) * (ns / pinch.s);
+      s = ns; moved = 99; apply();
+    } else if (pan && ptrs.size === 1) {
+      const dx = e.clientX - pan.x, dy = e.clientY - pan.y;
+      moved = Math.max(moved, Math.hypot(dx, dy));
+      if (s > 1) { tx = pan.tx + dx; ty = pan.ty + dy; apply(); }
+    }
+  });
+  function endPtr(e){
+    if (!ptrs.has(e.pointerId)) return;
+    ptrs.delete(e.pointerId);
+    if (ptrs.size === 0) {
+      // doppio tocco: zoom avanti / indietro
+      if (moved < 10 && Date.now() - downT < 300) {
+        const now = Date.now();
+        if (now - lastTap.t < 320 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 40) {
+          if (s > 1.05) { s = 1; tx = 0; ty = 0; apply(); } else { zoomAt(e.clientX, e.clientY, 2.6); }
+          lastTap = { t: 0, x: 0, y: 0 };
+        } else { lastTap = { t: now, x: e.clientX, y: e.clientY }; }
+      }
+      // da non zoomata: scorrimento orizzontale = foto precedente/successiva
+      if (s === 1 && pan && imgs.length > 1 && moved >= 60) {
+        const dx = e.clientX - pan.x;
+        if (Math.abs(dx) > 60) show(idx + (dx < 0 ? 1 : -1));
+      }
+      pan = null; pinch = null;
+    } else if (ptrs.size === 1) {
+      const [a] = [...ptrs.values()];
+      pan = { x: a.x, y: a.y, tx, ty }; pinch = null;
+    }
+  }
+  stage.addEventListener('pointerup', endPtr);
+  stage.addEventListener('pointercancel', endPtr);
+  stage.addEventListener('wheel', (e) => { e.preventDefault(); zoomAt(e.clientX, e.clientY, s * Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+
+  function close(){
+    document.removeEventListener('keydown', onKey, true);
+    lb.remove();
+    if (idx !== startIdx) shiftImage(p.id, idx - startIdx, 'detail');
+  }
+  function onKey(e){
+    if (e.key === 'Escape') { e.stopImmediatePropagation(); close(); }
+    else if (e.key === 'ArrowRight' && imgs.length > 1) { e.stopImmediatePropagation(); show(idx + 1); }
+    else if (e.key === 'ArrowLeft' && imgs.length > 1) { e.stopImmediatePropagation(); show(idx - 1); }
+  }
+  document.addEventListener('keydown', onKey, true);
+  lb.querySelector('.lb-close').addEventListener('click', close);
+  const prev = lb.querySelector('.lb-prev'), next = lb.querySelector('.lb-next');
+  if (prev) prev.addEventListener('click', (e) => { e.stopPropagation(); show(idx - 1); });
+  if (next) next.addEventListener('click', (e) => { e.stopPropagation(); show(idx + 1); });
+  // i pulsanti non devono far partire pan / pinch
+  lb.querySelectorAll('.lb-close, .lb-nav').forEach(b => b.addEventListener('pointerdown', (e) => e.stopPropagation()));
+  show(startIdx);
+}
 
 function closeDetailModal() {
   const overlay = document.getElementById('detailOverlay');
